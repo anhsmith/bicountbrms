@@ -168,7 +168,10 @@ test_that("bipois parameter recovery from simulated group-level data", {
       warmup   = 1000,
       seed     = 20260704,
       refresh  = 0,
-      control  = list(adapt_delta = 0.95)
+      # With adapt_delta = 0.95, this fit gave 2 divergent transitions in
+      # 4000 draws on Linux CI (R 4.6.2, Ubuntu 26.04, 23 November 2026),
+      # and none in earlier runs. The fits in test-binegbin.R use 0.99.
+      control  = list(adapt_delta = 0.99)
     )
   })
 
