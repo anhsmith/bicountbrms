@@ -137,6 +137,15 @@ jobs:
       # installing a binary rstan from RSPM does NOT bring it -- and without the
       # Boost headers rstan cannot compile a model. The first run of this job
       # lacked BH, so the job passed in 68 seconds with every fit skipped.
+      #
+      # RcppEigen is pinned to 0.3.4.0.2. On 7 December 2026, every brm() fit
+      # in the suite that compiles through rstan failed to compile, with
+      # RcppEigen 0.5.0.1-1 (on CRAN from 3 December). The run of 30 November,
+      # with RcppEigen 0.3.4.0.2 and the same versions of rstan, StanHeaders,
+      # R, and g++, passed. The log of the failing run shows only the end of
+      # the compiler output, which refers to line 21 of the StanHeaders file
+      # dense_e_metric.hpp. Remove the pin once rstan or StanHeaders compiles
+      # against RcppEigen 0.5.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: |
@@ -144,16 +153,29 @@ jobs:
             any::rstan
             any::cmdstanr
             any::BH
-            any::RcppEigen
+            RcppEigen@0.3.4.0.2
             any::StanHeaders
           needs: check
 
       # Compiling CmdStan takes ~10 minutes, so keep it between runs.
+      #
+      # The key includes the runner image (ImageOS, e.g. ubuntu24) and the
+      # g++ version. The previous key, `cmdstan-<os>-v1`, was the same on
+      # every image, so a CmdStan built under one image and compiler was
+      # restored onto later ones, and each model was then compiled with the
+      # new g++ and linked against CmdStan objects built with the old one.
+      # With this key, a change of image or compiler rebuilds CmdStan
+      # (about 10 minutes, once).
+      - name: Identify the toolchain for the CmdStan cache key
+        id: toolchain
+        run: echo "cxx=$(${CXX:-g++} -dumpfullversion)" >> "$GITHUB_OUTPUT"
+        shell: bash
+
       - name: Cache CmdStan
         uses: actions/cache@v5
         with:
           path: ~/.cmdstan
-          key: cmdstan-${{ runner.os }}-v1
+          key: cmdstan-${{ runner.os }}-${{ env.ImageOS }}-gcc${{ steps.toolchain.outputs.cxx }}-v2
 
       - name: Install CmdStan if not cached
         run: |
@@ -169,10 +191,20 @@ jobs:
       # machine without a toolchain but turns this job into a silent no-op if it
       # ever lacks one: every fit skips and the job reports success. This job
       # exists to run those fits, so a broken toolchain is a failure, not a skip.
+      #
+      # The model below has a parameter and is sampled briefly. On 7 December
+      # 2026, rstan compiled the parameterless `model {}` previously used here,
+      # and every brm() fit that compiles through rstan then failed to compile.
       - name: Verify the Stan toolchain before checking
         run: |
           ok <- tryCatch(
-            { rstan::stan_model(model_code = "model {}"); TRUE },
+            {
+              mod <- rstan::stan_model(
+                model_code = "parameters { real x; } model { x ~ std_normal(); }"
+              )
+              rstan::sampling(mod, chains = 1, iter = 100, refresh = 0)
+              TRUE
+            },
             error = function(e) { message(conditionMessage(e)); FALSE }
           )
           if (!ok) {
@@ -180,6 +212,32 @@ jobs:
                  "pass by skipping every model fit.")
           }
           cat("Stan toolchain OK\n")
+        shell: Rscript {0}
+
+      # The rstan check above does not exercise CmdStan, which every
+      # backend = "cmdstanr" fit in the suite uses. On 2026-11-23 a CmdStan
+      # restored from the cache passed the rstan check in skellambrms, and
+      # every cmdstanr fit there then failed with "Unable to retrieve the
+      # metadata". The tests wrap brm() in suppressMessages(), which hid the
+      # CmdStan error output. This step compiles and samples a one-parameter
+      # model through cmdstanr and prints the output of each chain, so a
+      # broken CmdStan fails here with its own error message.
+      - name: Verify CmdStan compiles and samples a model
+        run: |
+          f <- cmdstanr::write_stan_file(
+            "parameters { real x; } model { x ~ std_normal(); }"
+          )
+          mod <- cmdstanr::cmdstan_model(f, force_recompile = TRUE)
+          fit <- mod$sample(chains = 1, iter_warmup = 50, iter_sampling = 50,
+                            refresh = 0, show_messages = TRUE)
+          if (!all(fit$return_codes() == 0)) {
+            for (i in seq_along(fit$return_codes())) {
+              writeLines(fit$output(i))
+            }
+            stop("CmdStan could not sample a trivial model; if it was ",
+                 "restored from the cache, change the cache key to rebuild it.")
+          }
+          cat("CmdStan", cmdstanr::cmdstan_version(), "OK\n")
         shell: Rscript {0}
 
       - uses: r-lib/actions/check-r-package@v2
