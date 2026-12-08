@@ -535,9 +535,10 @@
 
 - `skellam` moves from **Imports to Suggests**. No function in `R/`
   calls it now that the Skellam families have left;
-  `tests/testthat/test-bipois.R` still uses `skellam::dskellam()` as the
-  independent reference for the induced difference distribution, which
-  is worth keeping.
+  `tests/testthat/test-bipois.R` still uses
+  [`skellam::dskellam()`](https://monty-se.github.io/skellam/reference/skellam.html)
+  as the independent reference for the induced difference distribution,
+  which is worth keeping.
 
 - The environment variable for the coverage gate is renamed
   `PAIREDCOUNTBRMS_COVERAGE` → `BICOUNTBRMS_COVERAGE`.
